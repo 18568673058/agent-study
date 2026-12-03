@@ -78,9 +78,9 @@ def format_errors(exc: ValidationError) -> str:
 # ═══════════════════════════════════════════════
 # 3. 执行一个 tool_call：解析 → 校验 → 执行
 # ═══════════════════════════════════════════════
-def execute_tool_call(tc) -> dict:
-    name = tc.function.name
-    raw_args = tc.function.arguments
+def execute_tool_call(slot: dict) -> dict:
+    name = slot["name"]
+    raw_args = slot["arguments"]
 
     print(f"    [模型请求] {name}")
     print(f"    [原始参数] {raw_args}")
@@ -117,53 +117,91 @@ def execute_tool_call(tc) -> dict:
 def handle_turn(client, messages):
     print("=" * 62)
 
-
     total_prompt = 0
 
     for rnd in range(1, MAX_ROUNDS + 1):
         try:
-            resp = client.chat.completions.create(
-                model=MODEL, messages=messages, tools=TOOLS, temperature=0
+            stream = client.chat.completions.create(
+                model=MODEL,
+                messages=messages,
+                tools=TOOLS,
+                temperature=0,
+                stream=True,
+                stream_options={"include_usage": True},  # 不加这个，usage 游远是 None
             )
         except OpenAIError as e:
-            print(f"  第 {rnd} 轮调用失败：{type(e).__name__}: {str(e)[:100]}")
+            print(f"\n  [第 {rnd} 轮调用失败] {type(e).__name__}: {str(e)[:100]}")
             return None
+        content_part = []
+        tool_acc = {}
+        usage = None
 
-        total_prompt += resp.usage.prompt_tokens
-        choice = resp.choices[0]
-        msg = choice.message
-        print(f"  第 {rnd} 轮  finish_reason={choice.finish_reason}  tokens={resp.usage.prompt_tokens}")
+        for chunk in stream:
+            if chunk.usage:
+                usage = chunk.usage
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if delta.content:
+                print(delta.content, end="", flush=True)
+                content_part.append(delta.content)
 
-        # ---------- 分支 A：模型直接回答，没调工具 ----------
-        if not msg.tool_calls:
-            messages.append(msg)      # ← 加了这一行
-            return msg.content
-
-
-        # ---------- 分支 B：模型要调工具 ----------
-        # 顺序很重要：先追 assistant 的 tool_calls 消息，再追 role=tool 的结果。
-        # 少了 assistant 那条，模型不知道自己调过工具，会重复调。
-        messages.append(msg)
-
-        for tc in msg.tool_calls:
-            result = execute_tool_call(tc)
+            if delta.tool_calls:
+                for tcd in delta.tool_calls:
+                    slot = tool_acc.setdefault(
+                        tcd.index, {"id": "", "name": "", "arguments": ""}
+                     )
+                    if tcd.id:
+                        slot["id"] = tcd.id
+                    if tcd.function:
+                        if tcd.function.name:
+                            slot["name"] = tcd.function.name
+                        if tcd.function.arguments:
+                            slot["arguments"] += tcd.function.arguments
+        text = "".join(content_part)
+        if usage:
+            total_prompt += usage.prompt_tokens
+        if not tool_acc:
+            messages.append({"role": "assistant", "content": text})
+            print(f"\n [累计 prompt_tokens = {total_prompt}]")
+            return text 
+        if text:
+            print() 
+        messages.append(
+            {
+                "role": "assistant",
+                "content": text or None,
+                "tool_calls": [
+                    {
+                        "id": s["id"],
+                        "type": "function",
+                        "function": {
+                            "name": s["name"],
+                            "arguments": s["arguments"],
+                        },
+                    }
+                    for s in tool_acc.values()
+                ],
+            }
+        )   
+        for s in tool_acc.values():
+            result = execute_tool_call(s)
             messages.append(
                 {
                     "role": "tool",
-                    "tool_call_id": tc.id,  # ← 少了这个直接报错
+                    "tool_call_id": s["id"],
                     "content": json.dumps(result, ensure_ascii=False),
                 }
             )
-
+            print() 
     print(f"  跑满 {MAX_ROUNDS} 轮还没结束，放弃")
-    return None
-
+    return None 
 
 def main():
     if not API_KEY:
         raise SystemExit("没读到 DEEPSEEK_API_KEY，检查 .env")
 
-    client = OpenAI(api_key=API_KEY, base_url=BASE_URL, timeout=60, max_retries=0)
+    client = OpenAI(api_key=API_KEY, base_url=BASE_URL, timeout=60, max_retries=2)
     messages = [
         {
             "role": "system",
@@ -175,28 +213,21 @@ def main():
     ]
     while True:
         try:
-            question = input("用户：").strip() # ← 去掉首尾空格
+            question = input("用户：").strip()  # ← 去掉首尾空格
             if not question:
                 continue
-        except (EOFError, KeyboardInterrupt): break
+        except (EOFError, KeyboardInterrupt):
+            break
 
-        
         if question.lower() in {"q", "quit", "exit"}:
-            break        
+            break
         messages.append({"role": "user", "content": question})
-        
-        resp = handle_turn(client, messages)
 
-        if resp is None:
+        answer = handle_turn(client, messages)
+
+        if answer is None:
             print("模型调用失败")
-            continue
-        print(resp)
-
-
-
-
-
-
+            messages.pop()
 
 
 if __name__ == "__main__":
