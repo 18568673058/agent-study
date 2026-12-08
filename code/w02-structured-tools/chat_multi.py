@@ -1,8 +1,8 @@
 r"""W2：多轮对话 + 上下文截断。
 
 跑法：
-    cd code\w01-llm-basics
-    .\.venv\Scripts\python.exe chat_multi.py
+    cd code\w02-structured-tools
+    ..\.venv\Scripts\python.exe chat_multi.py
 
 在 chat_stream.py 的基础上多了三件事：
     1. while 循环，可以连续对话

@@ -1,8 +1,8 @@
 r"""W2：结构化输出 + 校验 + 失败重试。
 
 跑法：
-    cd code\w01-llm-basics
-    .\.venv\Scripts\python.exe structured.py
+    cd code\w02-structured-tools
+    ..\.venv\Scripts\python.exe structured.py
 
 核心认知：
     模型只保证「JSON 语法正确」，不保证「字段名对、类型对、值合理」。

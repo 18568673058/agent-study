@@ -1,8 +1,8 @@
 r"""W2 Day1：流式输出 + 首字延迟。
 
 跑法：
-    cd code\w01-llm-basics
-    .\.venv\Scripts\python.exe chat_stream.py
+    cd code\w02-structured-tools
+    ..\.venv\Scripts\python.exe chat_stream.py
 
 四个容易错的地方（都在这一个循环里）：
     1. t0 必须放在 create() 之前 —— 放后面会漏掉"建连接 + 首字节到达"的时间

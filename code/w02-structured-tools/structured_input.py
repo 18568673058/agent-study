@@ -1,8 +1,8 @@
 r"""W2：结构化输出（交互式）+ 校验 + 失败重试。
 
 跑法：
-    cd code\w01-llm-basics
-    .\.venv\Scripts\python.exe structured_input.py
+    cd code\w02-structured-tools
+    ..\.venv\Scripts\python.exe structured_input.py
 
 和 structured.py 的区别：这个是交互式，可以连续输入多段报销描述，每段独立抽取。
 

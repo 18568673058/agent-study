@@ -1,8 +1,8 @@
 r"""W2：Function Calling（单工具）。
 
 跑法：
-    cd code\w01-llm-basics
-    .\.venv\Scripts\python.exe tool_call.py
+    cd code\w02-structured-tools
+    ..\.venv\Scripts\python.exe cli_chat.py
 
 一个必须先破的误解：
     模型不执行工具。它只是「说」它想调哪个工具、参数是什么，
