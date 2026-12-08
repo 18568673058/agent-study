@@ -1,0 +1,7 @@
+openai>=2.0.0
+python-dotenv>=1.0.0
+pydantic>=2.0.0
+pytest>=8.0.0
+ruff>=0.6.0
+# zoneinfo 在 Windows 上没有自带 IANA 时区库，缺这个会抛 ZoneInfoNotFoundError
+tzdata>=2024.1
