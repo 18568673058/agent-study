@@ -5,7 +5,7 @@ from typing import Any
 
 from openai import OpenAI, OpenAIError
 from dotenv import load_dotenv
-from tools import TOOLS, TOOLS_IMPL, GetTimeArgs
+from tools import TOOLS, TOOLS_IMPL, GetTimeArgs, QuerySQLArgs
 from pydantic import ValidationError
 
 
@@ -50,25 +50,28 @@ def execute_tool_call(tc) -> dict:
     except json.JSONDecodeError as e:
         return {"error": f"参数不是合法 JSON：{e}"}
     print(f"    [解析结果] {args}")
+    
+    spec = TOOLS_IMPL.get(name)
+    
+    """没有工具的时候"""
+    if spec is None:
+        return {"error": f"没有名为 {name} 的工具"}
 
     # 关键一步：模型给的参数不可信。schema 里写了枚举，它照样能给"交通"
+    fn, args_model = spec
     try:
-        parsed = GetTimeArgs.model_validate(args)
+        parsed = args_model.model_validate(args)
     except ValidationError as e:
         detail = format_errors(e)
         print(f"    [校验失败] {detail}")
         return {"error": f"参数不合法：{detail}。请按格式输入"}
 
     print(f"    [校验通过] {parsed}")
-
-    impl = TOOLS_IMPL.get(name)
-    if impl is None:
-        return {"error": f"没有名为 {name} 的工具"}
     try:
-        result = impl(**parsed.model_dump())
+        result = fn(**parsed.model_dump())
     except Exception as e:
-        return {"error": f"工具执行失败：{e}"}
-    print(f"    [执行结果] {result}")
+        result = {"error": f"工具调用失败：{e}"}
+    print(f"    [工具调用结果] {result}")
     return result
 
 
@@ -119,4 +122,4 @@ def run_agent(task: str) -> tuple[str | None, int, bool]:
     print(f"  跑满 {MAX_ROUNDS} 轮还没结束，放弃")
     return (None, MAX_ROUNDS, False)
 if __name__ == "__main__":
-    run_agent("返回当前时间")
+    run_agent("你好")

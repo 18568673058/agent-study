@@ -1,0 +1,5 @@
+# 生成物：由 seed_db.py 重建，不进版本库
+expenses.db
+
+__pycache__/
+.ruff_cache/

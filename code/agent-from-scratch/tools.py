@@ -4,12 +4,52 @@ from typing import Literal, cast
 
 from openai.types.chat import ChatCompletionToolParam
 from pydantic import BaseModel, Field
+from seed_db import DB_PATH, SCHEMA, ROWS
+import sqlite3
+
+"""获取当前时间的参数"""
 
 
 class GetTimeArgs(BaseModel):
-    timezone: Literal["Asia/Shanghai", "UTC", "America/New_York"] = Field(default="Asia/Shanghai",
-        description="默认用上海时区"
+    timezone: Literal["Asia/Shanghai", "UTC", "America/New_York"] = Field(
+        default="Asia/Shanghai", description="默认用上海时区"
     )
+
+
+"""查询 SQL 数据库的参数"""
+
+
+class QuerySQLArgs(BaseModel):
+    sql: str = Field(description="只接受 SELECT 查询语句，用于统计和检索报销记录")
+
+MAX_ROWS = 100
+def query_sqlite(sql: str) -> dict:
+    """查询 SQLite 数据库"""
+    result = {}
+    try:
+        uri = DB_PATH.as_uri() + "?mode=ro"
+        conn = sqlite3.connect(uri,uri=True, timeout=5)
+    except sqlite3.Error as e:
+        print(f"error:打开数据库失败", e)
+        result = {"error": f"打开数据库失败：{e}"}
+    
+    try:
+        cur = conn.execute(sql)
+        columns = [col[0] for col in cur.description] if cur.description else []
+        rows = cur.fetchall()
+        truncated = len(rows) > MAX_ROWS
+
+        rows_count = len(rows)
+        result = {"columns": columns, "rows": [list(r) for r in rows[:MAX_ROWS]], "row_count": rows_count, "truncated": truncated}
+    except sqlite3.Error as e:
+        print(f"error:查询数据库失败", e)
+        result = {"error": f"查询数据库失败：{e}"}
+    finally:
+        conn.close()    
+    return result
+
+
+"""获取当前时间的返回值"""
 
 
 def get_time(timezone: str) -> dict:
@@ -20,7 +60,15 @@ def get_time(timezone: str) -> dict:
     result["timezone"] = timezone
     result["iso"] = now.isoformat()
     result["human"] = now.strftime("%Y-%m-%d %H:%M:%S")
-    result["weekday"] = ["星期一","星期二","星期三","星期四","星期五","星期六","星期日"][now.weekday()]
+    result["weekday"] = [
+        "星期一",
+        "星期二",
+        "星期三",
+        "星期四",
+        "星期五",
+        "星期六",
+        "星期日",
+    ][now.weekday()]
     return result
 
 
@@ -41,11 +89,15 @@ TOOLS = cast(
                 "parameters": GetTimeArgs.model_json_schema(),
             },
         },
+        {
+            "type": "function",
+            "function": {
+                "name": "query_sqlite",
+                "description": "查询 SQLite 数据库。用户需要统计和检索报销记录时使用。",
+                "parameters": QuerySQLArgs.model_json_schema(),
+            },
+        }
     ],
 )
 
-TOOLS_IMPL = {"get_time": get_time}
-
-
-
-
+TOOLS_IMPL = {"get_time": (get_time, GetTimeArgs), "query_sqlite": (query_sqlite, QuerySQLArgs)}
