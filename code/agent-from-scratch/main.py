@@ -1,11 +1,19 @@
 import json
 import os
+import time
 from typing import Any
 
 
 from openai import OpenAI, OpenAIError
 from dotenv import load_dotenv
 from tools import TOOLS, TOOLS_IMPL, GetTimeArgs, QuerySQLArgs
+from log import (
+    log_final,
+    log_llm_call,
+    log_tool_call,
+    log_tool_result,
+    start_run,
+)
 from pydantic import ValidationError
 
 
@@ -88,12 +96,19 @@ def run_agent(task: str) -> tuple[str | None, int, bool]:
     # list[Any]：这个列表里混了 dict（手写的消息）和 ChatCompletionMessage 对象
     # （模型原样返回的）。SDK 运行时两种都接受，但它的 TypedDict 联合类型
     # 描述不了"对象也能放"，所以这里用 Any 而不是硬套 ChatCompletionMessageParam。
+    run_id = start_run(task)
+    print(f"[run {run_id}] {task}")
+
     messages: list[Any] = [
         {"role": "system", "content": system_prompt.strip()},
         {"role": "user", "content": task},
     ]
 
+    total_prompt = 0
+    total_completion = 0
+
     for step in range(1, MAX_ROUNDS + 1):
+        t_llm = time.perf_counter()
         try:
             response = client.chat.completions.create(
                 model=MODEL,
@@ -101,17 +116,50 @@ def run_agent(task: str) -> tuple[str | None, int, bool]:
                 tools=TOOLS,
             )
         except OpenAIError as e:
+            dur = (time.perf_counter() - t_llm) * 1000
             print(f"  第 {step} 轮调用失败：{type(e).__name__}: {str(e)[:100]}")
+            log_llm_call(step, 0, 0, dur, "error")
+            log_final(False, step - 1, total_prompt, total_completion)
             return (None, step, False)
+
+        dur_llm = (time.perf_counter() - t_llm) * 1000
         choice = response.choices[0]
         msg = choice.message
+
+        usage = response.usage
+        p_tok = usage.prompt_tokens if usage else 0
+        c_tok = usage.completion_tokens if usage else 0
+        total_prompt += p_tok
+        total_completion += c_tok
+        log_llm_call(step, p_tok, c_tok, dur_llm, choice.finish_reason)
+
         if not msg.tool_calls:
             print(f"[step {step}/{MAX_ROUNDS}] 完成")
             print(msg.content)
+            log_final(True, step, total_prompt, total_completion)
             return (msg.content, step, True)
+
         messages.append(msg)
         for tc in msg.tool_calls:
+            # tool_calls 是联合类型：function 调用 和 custom 调用。
+            # custom 那种没有 .function 属性，所以先按 type 收窄。
+            # 运行时我们只注册了 function 类型工具，这里等于顺便做了个防御。
+            if tc.type != "function":
+                continue
+
+            # 埋点放在这里而不是 execute_tool_call 里面：
+            # 那个函数的职责是"执行一个工具"，不该知道 step 和日志。
+            log_tool_call(step, tc.function.name, tc.function.arguments)
+            t_tool = time.perf_counter()
             result = execute_tool_call(tc)
+            dur_tool = (time.perf_counter() - t_tool) * 1000
+            log_tool_result(
+                step,
+                tc.function.name,
+                ok="error" not in result,
+                duration_ms=dur_tool,
+                error=result.get("error"),
+            )
             messages.append(
                 {
                     "role": "tool",
@@ -120,6 +168,7 @@ def run_agent(task: str) -> tuple[str | None, int, bool]:
                 }
             )
     print(f"  跑满 {MAX_ROUNDS} 轮还没结束，放弃")
+    log_final(False, MAX_ROUNDS, total_prompt, total_completion)
     return (None, MAX_ROUNDS, False)
 if __name__ == "__main__":
-    run_agent("你好")
+    run_agent("今天星期几？")

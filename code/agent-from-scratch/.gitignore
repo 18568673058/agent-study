@@ -1,5 +1,8 @@
 # 生成物：由 seed_db.py 重建，不进版本库
 expenses.db
 
+# 运行时日志，会越滚越大
+logs/
+
 __pycache__/
 .ruff_cache/
