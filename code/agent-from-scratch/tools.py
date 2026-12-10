@@ -6,6 +6,7 @@ from openai.types.chat import ChatCompletionToolParam
 from pydantic import BaseModel, Field
 from seed_db import DB_PATH, SCHEMA, ROWS
 import sqlite3
+from pathlib import Path
 
 """获取当前时间的参数"""
 
@@ -22,17 +23,27 @@ class GetTimeArgs(BaseModel):
 class QuerySQLArgs(BaseModel):
     sql: str = Field(description="只接受 SELECT 查询语句，用于统计和检索报销记录")
 
+
+"""读取文件"""
+
+
+class ReadFileArgs(BaseModel):
+    path: str = Field(description="相对项目目录的文件路径，例如 README.md")
+
+
 MAX_ROWS = 100
+
+
 def query_sqlite(sql: str) -> dict:
     """查询 SQLite 数据库"""
     result = {}
     try:
         uri = DB_PATH.as_uri() + "?mode=ro"
-        conn = sqlite3.connect(uri,uri=True, timeout=5)
+        conn = sqlite3.connect(uri, uri=True, timeout=5)
     except sqlite3.Error as e:
         print(f"error:打开数据库失败", e)
         result = {"error": f"打开数据库失败：{e}"}
-    
+
     try:
         cur = conn.execute(sql)
         columns = [col[0] for col in cur.description] if cur.description else []
@@ -40,12 +51,17 @@ def query_sqlite(sql: str) -> dict:
         truncated = len(rows) > MAX_ROWS
 
         rows_count = len(rows)
-        result = {"columns": columns, "rows": [list(r) for r in rows[:MAX_ROWS]], "row_count": rows_count, "truncated": truncated}
+        result = {
+            "columns": columns,
+            "rows": [list(r) for r in rows[:MAX_ROWS]],
+            "row_count": rows_count,
+            "truncated": truncated,
+        }
     except sqlite3.Error as e:
         print(f"error:查询数据库失败", e)
         result = {"error": f"查询数据库失败：{e}"}
     finally:
-        conn.close()    
+        conn.close()
     return result
 
 
@@ -69,6 +85,38 @@ def get_time(timezone: str) -> dict:
         "星期六",
         "星期日",
     ][now.weekday()]
+    return result
+
+
+BASE = Path(__file__).resolve().parent
+MAX_LINES = 200
+def read_file(path: str) -> dict:
+    """读一个文本文件。只允许读项目目录内的文件。"""
+    target = (BASE / path).resolve()
+    if not target.is_relative_to(BASE):
+        return {"error": f"文件路径超出项目目录：{path}"}
+    if not target.is_file():
+        return {"error": f"不是一个可读的文件：{path}"}
+    result = {}
+    content = ""
+    lines = 0
+    truncated = False
+    try:
+        with open(target, "r", encoding="utf-8") as f:
+            for line in f:
+                if lines > MAX_LINES:
+                    truncated = True
+                    break
+                content += line
+                lines += 1
+            result = {
+                "path": path,
+                "content": content,
+                "lines": lines,
+                "truncated": truncated,
+            }
+    except (OSError, UnicodeDecodeError) as e:
+        result = {"error": f"读取失败：这不是文本文件，或者编码不是 UTF-8：{e}"}
     return result
 
 
@@ -96,8 +144,20 @@ TOOLS = cast(
                 "description": "查询 SQLite 数据库。用户需要统计和检索报销记录时使用。",
                 "parameters": QuerySQLArgs.model_json_schema(),
             },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "read_file",
+                "description": "读取文本文件。用户需要查看文件内容时使用。",
+                "parameters": ReadFileArgs.model_json_schema(),
+            },
         }
     ],
 )
 
-TOOLS_IMPL = {"get_time": (get_time, GetTimeArgs), "query_sqlite": (query_sqlite, QuerySQLArgs)}
+TOOLS_IMPL = {
+    "get_time": (get_time, GetTimeArgs),
+    "query_sqlite": (query_sqlite, QuerySQLArgs),
+    "read_file": (read_file, ReadFileArgs),
+}

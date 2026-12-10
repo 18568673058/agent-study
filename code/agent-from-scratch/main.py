@@ -22,7 +22,7 @@ load_dotenv()
 API_KEY = os.getenv("DEEPSEEK_API_KEY")
 BASE_URL = "https://api.deepseek.com"
 MODEL = "deepseek-chat"
-MAX_ROUNDS = 3  # 最多几轮「模型说话 → 我执行 → 再问」，防止死循环
+MAX_ROUNDS = 8  # 最多几轮「模型说话 → 我执行 → 再问」，防止死循环
 
 system_prompt = """
     你可以调用工具来完成任务。每一步先想清楚需要什么信息，
@@ -171,4 +171,4 @@ def run_agent(task: str) -> tuple[str | None, int, bool]:
     log_final(False, MAX_ROUNDS, total_prompt, total_completion)
     return (None, MAX_ROUNDS, False)
 if __name__ == "__main__":
-    run_agent("今天星期几？")
+    run_agent("读一下README文件")
