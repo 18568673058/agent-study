@@ -114,6 +114,22 @@ def log_tool_result(
     log(**record)
 
 
+def log_tool_retry(step: int, tool: str, error: str | None, code: str | None) -> None:
+    """记一次重试。
+
+    单独一个事件类型，因为它回答的问题不一样：
+    tool_result 说"这次成不成"，tool_retry 说"是不是重试过才成"。
+    混在一起，你就看不出"成功率高是因为工具稳，还是因为重试救了它"。
+    """
+    log(
+        event="tool_retry",
+        step=step,
+        tool=tool,
+        first_error=str(error)[:200] if error else None,
+        first_code=code,
+    )
+
+
 def log_final(
     ok: bool,
     steps_used: int,

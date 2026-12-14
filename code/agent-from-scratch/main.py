@@ -3,19 +3,19 @@ import os
 import time
 from typing import Any
 
-
-from openai import OpenAI, OpenAIError
 from dotenv import load_dotenv
-from tools import TOOLS, TOOLS_IMPL, GetTimeArgs, QuerySQLArgs
+from openai import OpenAI, OpenAIError
+from pydantic import ValidationError
+
 from log import (
     log_final,
     log_llm_call,
     log_tool_call,
     log_tool_result,
+    log_tool_retry,
     start_run,
 )
-from pydantic import ValidationError
-
+from tools import TOOLS, TOOLS_IMPL
 
 load_dotenv()
 
@@ -45,7 +45,34 @@ def format_errors(exc: ValidationError) -> str:
 # ═══════════════════════════════════════════════
 # 3. 执行一个 tool_call：解析 → 校验 → 执行
 # ═══════════════════════════════════════════════
-def execute_tool_call(tc) -> dict:
+# 只有「临时状态」才重试。默认不重试 —— 白名单比黑名单安全：
+# 漏判一个可重试的错误，只是少一次自动恢复；
+# 误判一个不可重试的错误，可能造成重复副作用（发两封邮件、退两次钱）。
+RETRYABLE_CODES = {"locked", "io_error"}
+MAX_TOOL_RETRIES = 1
+
+
+def should_retry(retryable: bool, result: dict) -> bool:
+    """两道判断：这个工具允许重试吗 × 这个错误值得重试吗。"""
+    if not retryable or "error" not in result:
+        return False
+    return result.get("code") in RETRYABLE_CODES
+
+
+def _run_tool(fn, kwargs: dict) -> dict:
+    """调一次工具。这里是「工具边界」，任何异常都不能让 Agent 崩掉。"""
+    try:
+        return fn(**kwargs)
+    except Exception as e:  # noqa: BLE001
+        # 工具是黑盒：可能抛 sqlite3.Error、OSError、KeyError、TypeError……
+        # 逐个列举一定会漏，漏掉的那个就会让整个进程退出。
+        return {
+            "error": f"工具调用失败：{type(e).__name__}: {e}",
+            "code": "tool_error",
+        }
+
+
+def execute_tool_call(tc, step: int = 0) -> dict:
     name = tc.function.name
     raw_args = tc.function.arguments
 
@@ -66,7 +93,7 @@ def execute_tool_call(tc) -> dict:
         return {"error": f"没有名为 {name} 的工具"}
 
     # 关键一步：模型给的参数不可信。schema 里写了枚举，它照样能给"交通"
-    fn, args_model = spec
+    fn, args_model, retryable = spec
     try:
         parsed = args_model.model_validate(args)
     except ValidationError as e:
@@ -75,10 +102,24 @@ def execute_tool_call(tc) -> dict:
         return {"error": f"参数不合法：{detail}。请按格式输入"}
 
     print(f"    [校验通过] {parsed}")
-    try:
-        result = fn(**parsed.model_dump())
-    except Exception as e:
-        result = {"error": f"工具调用失败：{e}"}
+
+    kwargs = parsed.model_dump()
+    result = _run_tool(fn, kwargs)
+
+    # 最多重试 MAX_TOOL_RETRIES 次。不要设 3 次：Agent 外层也会重试，
+    # 两层叠加会放大成 N×M 次调用，排查时你会看到"一个工具莫名跑了 9 遍"。
+    for attempt in range(1, MAX_TOOL_RETRIES + 1):
+        if not should_retry(retryable, result):
+            break
+        print(f"    [重试 {attempt}] {name}（上次失败：{result.get('code')}）")
+        log_tool_retry(step, name, result.get("error"), result.get("code"))
+        first_error = result.get("error")
+        result = _run_tool(fn, kwargs)
+        result["retried"] = True
+        if "error" in result:
+            # 返回最后一次的错误，但保留第一次的，让模型知道"重试过还是不行"
+            result["first_error"] = first_error
+
     print(f"    [工具调用结果] {result}")
     return result
 
@@ -151,7 +192,7 @@ def run_agent(task: str) -> tuple[str | None, int, bool]:
             # 那个函数的职责是"执行一个工具"，不该知道 step 和日志。
             log_tool_call(step, tc.function.name, tc.function.arguments)
             t_tool = time.perf_counter()
-            result = execute_tool_call(tc)
+            result = execute_tool_call(tc, step)
             dur_tool = (time.perf_counter() - t_tool) * 1000
             log_tool_result(
                 step,
