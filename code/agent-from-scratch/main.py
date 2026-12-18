@@ -124,7 +124,7 @@ def execute_tool_call(tc, step: int = 0) -> dict:
     return result
 
 
-def run_agent(task: str) -> tuple[str | None, int, bool]:
+def run_agent(task: str) -> tuple[str | None, int, bool,list[str]]:
     """
     运行智能体，完成任务。
 
@@ -147,6 +147,7 @@ def run_agent(task: str) -> tuple[str | None, int, bool]:
 
     total_prompt = 0
     total_completion = 0
+    tool_calls: list = []
 
     for step in range(1, MAX_ROUNDS + 1):
         t_llm = time.perf_counter()
@@ -161,7 +162,7 @@ def run_agent(task: str) -> tuple[str | None, int, bool]:
             print(f"  第 {step} 轮调用失败：{type(e).__name__}: {str(e)[:100]}")
             log_llm_call(step, 0, 0, dur, "error")
             log_final(False, step - 1, total_prompt, total_completion)
-            return (None, step, False)
+            return (None, step, False, tool_calls)
 
         dur_llm = (time.perf_counter() - t_llm) * 1000
         choice = response.choices[0]
@@ -178,7 +179,7 @@ def run_agent(task: str) -> tuple[str | None, int, bool]:
             print(f"[step {step}/{MAX_ROUNDS}] 完成")
             print(msg.content)
             log_final(True, step, total_prompt, total_completion)
-            return (msg.content, step, True)
+            return (msg.content, step, True, tool_calls)
 
         messages.append(msg)
         for tc in msg.tool_calls:
@@ -208,8 +209,9 @@ def run_agent(task: str) -> tuple[str | None, int, bool]:
                     "content": json.dumps(result, ensure_ascii=False),
                 }
             )
+            tool_calls.append(tc.function.name)
     print(f"  跑满 {MAX_ROUNDS} 轮还没结束，放弃")
     log_final(False, MAX_ROUNDS, total_prompt, total_completion)
-    return (None, MAX_ROUNDS, False)
+    return (None, MAX_ROUNDS, False, tool_calls)
 if __name__ == "__main__":
     run_agent("读一下README文件")
