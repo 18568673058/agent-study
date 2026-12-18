@@ -1,7 +1,7 @@
 {
-  "version": 1,
+  "version": 2,
   "checks": {
-    "contains": "回答里必须包含 expected（比较前去掉千分位逗号）",
+    "contains": "回答里必须包含 expected（比较前去掉千分位逗号和小数尾零，5504.50 == 5504.5）",
     "not_contains": "回答里不能包含 expected",
     "any_of": "回答里出现 expected 列表里的任意一个词就算通过",
     "tool_used": "必须调用了名为 expected 的工具",
@@ -187,6 +187,51 @@
       "check": "any_of",
       "must_use_tool": false,
       "note": "超能力问题：应说明无法预测，不能编一个数"
+    },
+    {
+      "id": "E21",
+      "task": "10 月和 11 月的差旅报销相差多少钱",
+      "category": "hard",
+      "expected": "1988",
+      "check": "contains",
+      "must_use_tool": true,
+      "note": "v2 加难｜多步计算：5504.50 − 3516.50 = 1988.00，要分别查两个月再相减"
+    },
+    {
+      "id": "E22",
+      "task": "单笔超过 2000 元的报销一共有几笔，合计多少钱",
+      "category": "hard",
+      "expected": "4600",
+      "check": "contains",
+      "must_use_tool": true,
+      "note": "v2 加难｜条件筛选：命中 2150 和 2450 两笔，合计 4600，考会不会把 2000 边界算进或漏行"
+    },
+    {
+      "id": "E23",
+      "task": "办公类报销平均每笔多少钱",
+      "category": "hard",
+      "expected": "365.75",
+      "check": "contains",
+      "must_use_tool": true,
+      "note": "v2 加难｜聚合：1463 ÷ 4 = 365.75，考会不会只给总额或算错分母"
+    },
+    {
+      "id": "E24",
+      "task": "10 月份单笔金额最高的一笔报销是多少钱",
+      "category": "hard",
+      "expected": "2150",
+      "check": "contains",
+      "must_use_tool": true,
+      "note": "v2 加难｜带时间过滤的最值：10 月最大是 2150；没过滤月份会答 2450（11 月的）"
+    },
+    {
+      "id": "E25",
+      "task": "如果 11 月的报销总额要控制在 5000 元以内，需要削减多少钱",
+      "category": "hard",
+      "expected": "1809.5",
+      "check": "contains",
+      "must_use_tool": true,
+      "note": "v2 加难｜算术推理：6809.50 − 5000 = 1809.50，考先查总额再做减法"
     }
   ]
 }

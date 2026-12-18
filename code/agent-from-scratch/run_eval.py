@@ -1,6 +1,7 @@
 import json
 import re
 import time
+from collections import Counter
 from pathlib import Path
 
 from main import run_agent
@@ -138,6 +139,58 @@ def check(case: dict, result: dict) -> bool:
         return not result["tools_used"]
     raise ValueError(f"无效的校验类型：{check_type}")
 
+def summarize(cases: list[dict], results: list[dict]) -> str:
+    """生成 Markdown 报表文本。只算不打印，写文件/打印交给调用方。"""
+    by_id = {r["id"]: r for r in results}
+
+    passed: list[str] = []
+    failed: list[str] = []
+    cat_total: Counter = Counter()
+    cat_pass: Counter = Counter()
+
+    for c in cases:
+        r = by_id[c["id"]]
+        cat_total[c["category"]] += 1
+        if check(c, r):
+            passed.append(c["id"])
+            cat_pass[c["category"]] += 1
+        else:
+            failed.append(c["id"])
+
+    passed_set = set(passed)
+    steps = [r["steps"] for r in results]
+    times = [r["time"] for r in results]
+
+    lines = [
+        "# 评测报告",
+        "",
+        f"总体：**{len(passed)}/{len(cases)} 通过**"
+        + (f"（未通过：{', '.join(failed)}）" if failed else ""),
+        "",
+        f"- 平均步数：{sum(steps) / len(steps):.2f}" if steps else "- 平均步数：无数据",
+        f"- 平均耗时：{sum(times) / len(times):.2f} 秒" if times else "- 平均耗时：无数据",
+        "",
+        "## 分类通过率",
+        "",
+        "| 类别 | 通过 | 通过率 |",
+        "| --- | --- | --- |",
+    ]
+    for cat, total in cat_total.items():
+        ok = cat_pass[cat]
+        lines.append(f"| {cat} | {ok}/{total} | {ok / total:.0%} |")
+
+    def verdict(rid: str) -> str:
+        return "通过" if rid in passed_set else "未通过"
+
+    lines += ["", "## 步数最多的 3 条", "", "| id | 步数 | 耗时(s) | 结果 |", "| --- | --- | --- | --- |"]
+    for r in sorted(results, key=lambda x: x["steps"], reverse=True)[:3]:
+        lines.append(f"| {r['id']} | {r['steps']} | {r['time']:.2f} | {verdict(r['id'])} |")
+
+    lines += ["", "## 最慢的 3 条", "", "| id | 耗时(s) | 步数 | 结果 |", "| --- | --- | --- | --- |"]
+    for r in sorted(results, key=lambda x: x["time"], reverse=True)[:3]:
+        lines.append(f"| {r['id']} | {r['time']:.2f} | {r['steps']} | {verdict(r['id'])} |")
+
+    return "\n".join(lines) + "\n"
 
 
 if __name__ == "__main__":
@@ -147,9 +200,8 @@ if __name__ == "__main__":
     out.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"结果已写入 {out}（{len(results)} 条）")
 
-    # 逐条判定：按 id 配对（别靠位置，结果里带 id 就是为这个）
-    by_id = {r["id"]: r for r in results}
-    failed = [c["id"] for c in cases if not check(c, by_id[c["id"]])]
-    print(f"\n通过 {len(cases) - len(failed)}/{len(cases)}")
-    if failed:
-        print("未通过：", ", ".join(failed))
+    report = summarize(cases, results)
+    report_path = Path(__file__).resolve().parent / "eval" / "report.md"
+    report_path.write_text(report, encoding="utf-8")
+    print(f"\n报表已写入 {report_path}")
+    print(report)
